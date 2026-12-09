@@ -9,6 +9,15 @@ jest.mock('fs', () => {
     realpath: (path:any, cb:any) => {
       throw new Error('boom');
     },
+    // The traversal reuses the promises-based realpath for the root seed and
+    // cycle detection (refs #57), so the mock must cover both APIs to
+    // simulate a real "file system fatality"
+    promises: {
+      ...origin.promises,
+      realpath: async (path:any) => {
+        throw new Error('boom');
+      },
+    },
   };
 });
 

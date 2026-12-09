@@ -26,7 +26,8 @@
     "lint": "eslint ./src --ext .ts",
     "lint:fix": "eslint ./src --ext .ts --fix",
     "doc": "npx typedoc src/*.ts",
-    "build": "tsc -p ./tsconfig.json && tsc -p ./tsconfig.cjs.json && node scripts/postbuild.mjs"
+    "build": "tsc -p ./tsconfig.json && tsc -p ./tsconfig.cjs.json && node scripts/postbuild.mjs",
+    "bench": "node scripts/bench.mjs"
   },
   "engines": {
     "node": ">=14"
