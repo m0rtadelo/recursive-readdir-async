@@ -417,6 +417,14 @@ async function listDir(
 }
 
 /**
+ * Maximum number of sibling entries processed concurrently within a single
+ * directory (refs #57). Nested descents reuse the same bound per level, so
+ * the total in-flight work stays bounded by SIBLING_CONCURRENCY * depth.
+ * @private
+ */
+const SIBLING_CONCURRENCY = 16;
+
+/**
  * Returns an object with all items with selected options
  * @param collection items list
  * @param settings the options to use
@@ -431,102 +439,157 @@ async function statDir(
     collection:(IFile|IFolder)[], settings: IOptions, progress: ProgressCallback|undefined, deep: number,
     visited: Set<string>, state: ITraversalState,
 ): Promise<(IFile|IFolder)[]> {
-  let isOk = true;
-  for (let i = collection.length - 1; i > -1; i--) {
+  const n = collection.length;
+  if (n === 0) {
+    return collection;
+  }
+  // Bounded-concurrency processing of sibling entries (refs #57): every index
+  // is fully processed (type resolution + optional recursive descent) by
+  // exactly one worker of a small pool. Results are assembled afterwards to
+  // preserve the exact order the old sequential loop produced: kept items in
+  // directory order, followed by descendant blocks in reverse index order.
+  const removed: boolean[] = new Array(n).fill(false);
+  const blocks: ((IFile|IFolder)[]|undefined)[] = new Array(n);
+  let cursor = 0;
+  const processIndex = async (i: number): Promise<void> => {
     try {
-      collection = await statDirItem(collection, i, settings, progress, deep, visited, state);
+      const item = collection[i];
+      blocks[i] = await statDirItem(item, settings, progress, deep, visited, state);
       if (progress !== undefined) {
-        // Meaningful, monotonic values for the whole traversal (refs #39):
-        // processed count as index, discovered count as total
+        // Meaningful, monotonic values for the whole traversal (refs #39).
+        // Note: with concurrent processing the callback fires in completion
+        // order rather than directory order; index/total remain monotonic.
         state.processed += 1;
-        isOk = !progress(collection[i], state.processed, state.discovered);
+        if (progress(item, state.processed, state.discovered) === true) {
+          // Documented ProgressCallback semantics: returning true removes
+          // this item from the resulting list.
+          removed[i] = true;
+        }
       }
     } catch (err) {
       collection[i].error = err;
     }
-    if ((collection[i].isDirectory && settings.ignoreFolders &&
-      !((collection[i] as IFolder).content) && collection[i].error === undefined) || !isOk) {
-      collection.splice(i, 1);
+  };
+  const worker = async (): Promise<void> => {
+    let i = cursor;
+    cursor += 1;
+    while (i < n) {
+      await processIndex(i);
+      i = cursor;
+      cursor += 1;
+    }
+  };
+  const pool: Promise<void>[] = [];
+  const size = Math.min(SIBLING_CONCURRENCY, n);
+  for (let w = 0; w < size; w++) {
+    pool.push(worker());
+  }
+  await Promise.all(pool);
+
+  // Assemble the result preserving the legacy ordering: kept top-level items
+  // in directory order, then descendant blocks in reverse index order (the
+  // order the old descending sequential loop appended them). A removed
+  // folder's block is still appended: the legacy code spliced the folder
+  // item after concatenating its children.
+  const out:(IFile|IFolder)[] = [];
+  for (let i = 0; i < n; i++) {
+    const item = collection[i];
+    if (removed[i]) {
+      continue;
+    }
+    if (item.isDirectory && settings.ignoreFolders &&
+      !((item as IFolder).content) && item.error === undefined) {
+      continue;
+    }
+    out.push(item);
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    const block = blocks[i];
+    if (block !== undefined) {
+      // Plain loop instead of push(...block): blocks can be arbitrarily
+      // large and the spread operator has an argument-count limit
+      for (let k = 0; k < block.length; k++) {
+        out.push(block[k]);
+      }
     }
   }
-  return collection;
+  return out;
 }
 
 /**
- * Returns an object with updated item information
- * @param collection items list
- * @param i index of item
- * @param settings the options to use
- * @param progress callback progress
+ * Returns updated information of a single item: resolves its type, optional
+ * content and (when recursive) its descendant block
+ * @param item the item to process
+ * @param settings the options configuration to use
+ * @param progress callback progress (forwarded to nested traversals)
  * @param deep folder depth
  * @param visited set of already-visited real paths (cycle detection, refs #37)
  * @param state per-traversal state: progress counters and path separator (refs #39, #42)
- * @returns {object[]} array with file information
+ * @returns {object[]|undefined} the LIST-mode descendant block of a folder, undefined otherwise
  * @private
  */
 async function statDirItem(
-    collection:(IFile|IFolder)[], i: number, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
+    item:(IFile|IFolder), settings: IOptions, progress: ProgressCallback|undefined, deep: number,
     visited: Set<string>, state: ITraversalState,
-):Promise<(IFile|IFolder)[]> {
+): Promise<(IFile|IFolder)[]|undefined> {
   // Regular files and real directories carry their type in the Dirent
   // returned by readdir: skip the per-item stat() syscall unless we need the
   // Stats object or the entry type is not definitive (symlinks, junctions,
   // sockets, ... must be resolved through stat to keep legacy behavior)
   // (refs #57).
-  const entry = (collection[i] as any)[DIRENT] as _fs.Dirent|undefined;
+  const entry = (item as any)[DIRENT] as _fs.Dirent|undefined;
   if (settings.stats || entry === undefined || (!entry.isFile() && !entry.isDirectory())) {
-    const stats = await stat(collection[i].fullnameb);
-    collection[i].isDirectory = stats.isDirectory();
+    const stats = await stat(item.fullnameb);
+    item.isDirectory = stats.isDirectory();
     if (settings.stats) {
-      (collection[i] as IFile).stats = stats;
+      (item as IFile).stats = stats;
     }
   } else {
-    collection[i].isDirectory = entry.isDirectory();
+    item.isDirectory = entry.isDirectory();
   }
-  if (settings.readContent && !collection[i].isDirectory) {
-    (collection[i] as IFile).data = await readFile(collection[i].fullnameb, settings.encoding);
+  if (settings.readContent && !item.isDirectory) {
+    (item as IFile).data = await readFile(item.fullnameb, settings.encoding);
   }
-  if (collection[i].isDirectory && settings.recursive) {
-    const item: IFolder = collection[i];
+  if (item.isDirectory && settings.recursive) {
+    const folder: IFolder = item;
     // Cycle detection: never descend into a directory whose real path has
     // already been visited (e.g. a symlink pointing to an ancestor). Without
     // this, symlink loops recurse forever until the stack/memory is exhausted.
-    // The resolved path is also reused as the descent base (knownReal) so the
-    // child myReaddir does not resolve the same path twice (refs #57).
+    // The has/add pair runs without an await in between, so concurrent
+    // workers cannot descend into the same target twice. The resolved path
+    // is also reused as the descent base (knownReal) so the child myReaddir
+    // does not resolve the same path twice (refs #57).
     let knownReal: string|undefined;
     if (visited !== undefined) {
-      let real = item.fullname;
+      let real = folder.fullname;
       try {
-        real = await FS.promises.realpath(item.fullname);
+        real = await FS.promises.realpath(folder.fullname);
       } catch (e) {
         // unresolvable path: keep fullname so we still attempt the descent
       }
       if (visited.has(real)) {
-        return collection;
+        return undefined;
       }
       visited.add(real);
       knownReal = real;
     }
     if (settings.mode === LIST) {
-      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited, state, knownReal);
+      const result: (IFile|IFolder)[]|IError = await listDir(folder.fullname, settings, progress, deep + 1, visited, state, knownReal);
       if (Array.isArray(result)) {
-        if (result.length) {
-          collection = collection.concat(result);
-        }
-      } else {
-        // Surface the nested read error on the folder item itself instead of
-        // swallowing it (statDir keeps items carrying an error, so the folder
-        // stays in the list). Fixes #38.
-        item.error = result;
+        return result.length ? result : undefined;
       }
-    } else {
-      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited, state, knownReal);
-      // Only real arrays are treated as folder content (an IError result is kept as-is)
-      item.content = Array.isArray(result) ? (result.length === 0 ? undefined : result) : result;
+      // Surface the nested read error on the folder item itself instead of
+      // swallowing it (statDir keeps items carrying an error, so the folder
+      // stays in the list). Fixes #38.
+      folder.error = result;
+      return undefined;
     }
+    const treeResult: (IFile|IFolder)[]|IError = await listDir(folder.fullname, settings, progress, deep + 1, visited, state, knownReal);
+    // Only real arrays are treated as folder content (an IError result is kept as-is)
+    folder.content = Array.isArray(treeResult) ? (treeResult.length === 0 ? undefined : treeResult) : treeResult;
   }
 
-  return collection;
+  return undefined;
 }
 
 /**
