@@ -52,6 +52,8 @@
     added custom property support on items
     updated dependencies
 unreleased
+    ci: pages publish migrated to peaceiris/actions-gh-pages with the built-in
+    GITHUB_TOKEN; sonar workflow no longer needs the ACCESS_TOKEN secret (refs #49)
     fixed CI: workflows updated to Node 20/22 and actions v4 (refs #43)
     engines.node corrected to >=14 (optional chaining requires it) (refs #43)
     chore (refs #45): removed legacy scripts_old and dead JSDoc typedef blocks
