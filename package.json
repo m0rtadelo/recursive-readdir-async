@@ -4,6 +4,20 @@
   "description": "Module to recursive read directory async (non blocking). Must be used with Promises. Configurable, extended filtering. etc.",
   "main": "./lib/cjs/index.js",
   "module": "./lib/esm/index.js",
+  "types": "./lib/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./lib/esm/index.d.ts",
+        "default": "./lib/esm/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/index.d.ts",
+        "default": "./lib/cjs/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "lib/"
   ],
@@ -12,7 +26,7 @@
     "lint": "eslint ./src --ext .ts",
     "lint:fix": "eslint ./src --ext .ts --fix",
     "doc": "npx typedoc src/*.ts",
-    "build": "tsc -p ./tsconfig.json && tsc -p ./tsconfig.cjs.json"
+    "build": "tsc -p ./tsconfig.json && tsc -p ./tsconfig.cjs.json && node scripts/postbuild.mjs"
   },
   "engines": {
     "node": ">=7.6"
