@@ -392,6 +392,31 @@ describe('error control', function() {
     assert.equal(result, true, 'no custom property detected!');
   });
 
+  it('should surface nested read errors in LIST mode (regression #38)', async () => {
+    // chmod-based access denial does not work on Windows
+    if (process.platform === 'win32') {
+      return;
+    }
+    const locked = './test/test/folder1/locked';
+    fs.mkdirSync(locked, { recursive: true });
+    fs.writeFileSync(locked + '/inside.txt', 'x');
+    fs.chmodSync(locked, 0o000);
+    try {
+      const prom:any = await rra.list('./test/test/folder1', { recursive: true });
+      const errored = prom.find((item:any) => item.error);
+      assert.ok(errored, 'nested read error must be surfaced on the folder item');
+      assert.equal(errored.name, 'locked');
+      // item.error holds the IError object: { error: <raw error>, path: <folder path> }
+      assert.equal(errored.error.error.code, 'EACCES');
+      assert.ok(String(errored.error.path).endsWith('locked'));
+      // sibling content must still be listed normally
+      assert.ok(prom.some((item:any) => item.name === 'file1.TXT'), 'sibling files must still be listed');
+    } finally {
+      fs.chmodSync(locked, 0o755);
+      fs.rmSync(locked, { recursive: true, force: true });
+    }
+  });
+
   // Skipped on macOS: the fixture file cannot be created there (see above)
   (invalidNamesSupported ? it : it.skip)('should read invalid filenames (buffer used)', async () => {
     const list = await rra.list('./test', { readContent: true, encoding: 'utf8' });
