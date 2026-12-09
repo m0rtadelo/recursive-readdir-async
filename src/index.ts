@@ -293,26 +293,38 @@ function read(rpath: string, data: any, settings: IOptions, deep: number, sep: s
  * @returns {Promise<IBase[]>} the file object info
  * @private
  */
-async function myReaddir(path: string, settings: IOptions, deep: number, state: ITraversalState): Promise<IBase[]> {
+async function myReaddir(path: string, settings: IOptions, deep: number, state: ITraversalState, knownReal?: string): Promise<IBase[]> {
   const data:IBase[] = [];
   return new Promise(function(resolve, reject) {
     try {
-      // Asynchronously computes the canonical pathname by resolving ., .. and symbolic links.
-      FS.realpath(path, function(err: any, rpath: string) {
-        if (err || settings.realPath === false) {
-          rpath = path;
-        } else if (settings.normalizePath && process.platform === 'win32') {
-          // On Windows backslashes are always path separators (never filename
-          // characters), so normalizing a resolved path is always safe.
-          // On POSIX, backslashes inside resolved paths are legitimate
-          // filename characters and must be preserved (refs #41); user input
-          // is normalized once, upfront, in list().
-          rpath = normalizePath(rpath);
-        }
-
+      const startRead = (rpath: string) => {
         // Reading contents of path
         read(rpath, data, settings, deep, state.sep, resolve, reject);
-      });
+      };
+      if (settings.realPath === false) {
+        // The resolved path is never used in this mode: skip the realpath()
+        // syscall entirely (refs #57).
+        startRead(path);
+      } else if (knownReal !== undefined) {
+        // Already resolved upstream (root seeding / cycle detection): reuse
+        // it instead of resolving the very same path again (refs #57).
+        startRead(settings.normalizePath && process.platform === 'win32' ? normalizePath(knownReal) : knownReal);
+      } else {
+        // Asynchronously computes the canonical pathname by resolving ., .. and symbolic links.
+        FS.realpath(path, function(err: any, rpath: string) {
+          if (err) {
+            rpath = path;
+          } else if (settings.normalizePath && process.platform === 'win32') {
+            // On Windows backslashes are always path separators (never filename
+            // characters), so normalizing a resolved path is always safe.
+            // On POSIX, backslashes inside resolved paths are legitimate
+            // filename characters and must be preserved (refs #41); user
+            // input is normalized once, upfront, in list().
+            rpath = normalizePath(rpath);
+          }
+          startRead(rpath);
+        });
+      }
     } catch (err) {
       // If error reject them
       reject(err);
@@ -378,16 +390,17 @@ function onlyInclude(settings: IOptions, content: (IFile|IFolder)[]) {
  * @param deep deep index information
  * @param visited set of already-visited real paths (cycle detection, refs #37)
  * @param state per-traversal state: progress counters and path separator (refs #39, #42)
+ * @param knownReal already-resolved real path of `path`, when available (refs #57)
  * @returns {object[]} array with file information
  * @private
  */
 async function listDir(
     path: string, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
-    visited: Set<string>, state: ITraversalState,
+    visited: Set<string>, state: ITraversalState, knownReal?: string,
 ): Promise<(IFile|IFolder)[]|IError> {
   let content: (IFile|IFolder)[];
   try {
-    content = await myReaddir(path, settings, deep, state);
+    content = await myReaddir(path, settings, deep, state, knownReal);
   } catch (err) {
     return { 'error': err, 'path': path };
   }
@@ -478,6 +491,9 @@ async function statDirItem(
     // Cycle detection: never descend into a directory whose real path has
     // already been visited (e.g. a symlink pointing to an ancestor). Without
     // this, symlink loops recurse forever until the stack/memory is exhausted.
+    // The resolved path is also reused as the descent base (knownReal) so the
+    // child myReaddir does not resolve the same path twice (refs #57).
+    let knownReal: string|undefined;
     if (visited !== undefined) {
       let real = item.fullname;
       try {
@@ -489,9 +505,10 @@ async function statDirItem(
         return collection;
       }
       visited.add(real);
+      knownReal = real;
     }
     if (settings.mode === LIST) {
-      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited, state);
+      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited, state, knownReal);
       if (Array.isArray(result)) {
         if (result.length) {
           collection = collection.concat(result);
@@ -503,7 +520,7 @@ async function statDirItem(
         item.error = result;
       }
     } else {
-      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited, state);
+      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited, state, knownReal);
       // Only real arrays are treated as folder content (an IError result is kept as-is)
       item.content = Array.isArray(result) ? (result.length === 0 ? undefined : result) : result;
     }
@@ -560,12 +577,15 @@ export async function list(
 
   // Reading contents
   // Seed the cycle-detection set with the root's real path so symlinks pointing
-  // back to an ancestor are not followed (refs #37)
+  // back to an ancestor are not followed (refs #37). The resolved path is also
+  // reused as the descent base so the root is not resolved twice (refs #57).
   const visited = new Set<string>();
+  let rootReal: string|undefined;
   try {
-    visited.add(await FS.promises.realpath(path));
+    rootReal = await FS.promises.realpath(path);
+    visited.add(rootReal);
   } catch (e) {
     // unresolvable root: listDir will report the error as usual
   }
-  return listDir(path, settings, progress, 0, visited, state);
+  return listDir(path, settings, progress, 0, visited, state, rootReal);
 }
