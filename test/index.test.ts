@@ -1,17 +1,14 @@
 import assert from 'assert';
+import fs from 'fs';
 import path from 'path';
 import * as rra from '../src/index';
 
 function createDir(route:string) {
-  const fs = require('fs-extra');
-  if(!fs.existsSync(route)) {
-    fs.mkdirSync(route);
-  }
+  fs.mkdirSync(route, { recursive: true });
 }
 // UT testing
 describe('load', function() {
   // Creating test structure
-  const fs = require('fs-extra');
   const root_path = Buffer.from('./test');
   const path_sep = Buffer.from('/');
   const fname = Buffer.from('842E747874',"hex");
@@ -19,7 +16,7 @@ describe('load', function() {
   fs.writeFileSync(fullpath_buf ,"invalidFilename");
 
   try {
-    fs.removeSync('./test/test/');
+    fs.rmSync('./test/test/', { recursive: true, force: true });
   } catch (err) {
     // ignore
   }
