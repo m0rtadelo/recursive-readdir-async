@@ -52,6 +52,9 @@
     added custom property support on items
     updated dependencies
 unreleased
+    fix: normalizePath no longer corrupts POSIX paths/filenames containing
+    backslashes; user-provided input keeps the legacy normalization on all
+    platforms (refs #41)
     fix: progress callback now receives meaningful monotonic index (processed so
     far) and total (discovered so far) instead of backwards-loop artifacts (refs #39)
     fix: symlink/directory cycles no longer cause infinite recursion; each real
