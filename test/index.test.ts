@@ -7,13 +7,20 @@ function createDir(route:string) {
   fs.mkdirSync(route, { recursive: true });
 }
 // UT testing
+// macOS cannot create filenames containing invalid UTF-8 bytes (Node's fs API
+// requires valid UTF-8 there and throws EILSEQ), so the invalid-filename fixture
+// is only available on platforms that tolerate arbitrary bytes (Linux).
+const invalidNamesSupported = process.platform !== 'darwin';
+
 describe('load', function() {
   // Creating test structure
   const root_path = Buffer.from('./test');
   const path_sep = Buffer.from('/');
-  const fname = Buffer.from('842E747874',"hex");
-  const fullpath_buf = Buffer.concat([root_path, path_sep, fname]);
-  fs.writeFileSync(fullpath_buf ,"invalidFilename");
+  if (invalidNamesSupported) {
+    const fname = Buffer.from('842E747874',"hex");
+    const fullpath_buf = Buffer.concat([root_path, path_sep, fname]);
+    fs.writeFileSync(fullpath_buf ,"invalidFilename");
+  }
 
   try {
     fs.rmSync('./test/test/', { recursive: true, force: true });
@@ -385,9 +392,9 @@ describe('error control', function() {
     assert.equal(result, true, 'no custom property detected!');
   });
 
-  it('should read invalid filenames (buffer used)', async () => {
+  // Skipped on macOS: the fixture file cannot be created there (see above)
+  (invalidNamesSupported ? it : it.skip)('should read invalid filenames (buffer used)', async () => {
     const list = await rra.list('./test', { readContent: true, encoding: 'utf8' });
-    console.log(list);
     const invalidItem = list.find((item:any) => item.data === 'invalidFilename');
     assert.equal(invalidItem !== undefined, true, 'unable to read incorrect filenames');
   });
