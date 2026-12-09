@@ -151,6 +151,14 @@ import * as _path from 'path';
 export const PATH = _path;
 
 /**
+ * Internal, non-enumerable key used to carry the `readdir` Dirent of each item
+ * through the traversal, so `statDirItem` can skip the per-item `stat()`
+ * syscall when the entry type is already known (refs #57).
+ * @private
+ */
+const DIRENT: unique symbol = Symbol('dirent');
+
+/**
  * Returns a Promise with Stats info of the item (file/folder/...)
  * @param buffer the name of the object to get stats from
  * @returns {Promise<fs.Stats>} stat object information
@@ -235,7 +243,13 @@ function addOptionalKeys(obj:IBase, file: string, settings: IOptions, deep: numb
  * @returns void
  */
 function read(rpath: string, data: any, settings: IOptions, deep: number, sep: string, resolve: any, reject: any) {
-  FS.readdir(rpath, 'buffer', function(error: any, files: Buffer[]) {
+  // Reading with withFileTypes: each Dirent carries the entry type for free,
+  // avoiding one stat() syscall per item later in the traversal (refs #57).
+  // encoding 'buffer' keeps Dirent.name as a Buffer at runtime (same as the
+  // old readdir(path, 'buffer') behavior, preserving nameb/fullnameb items);
+  // the cast is needed because @types/node 16 has no overload for
+  // withFileTypes + encoding:'buffer' (Dirent.name is typed as string).
+  FS.readdir(rpath, { withFileTypes: true, encoding: 'buffer' } as any, function(error: any, entries: any[]) {
   // If error reject them
     if (error) {
       reject(error);
@@ -245,7 +259,8 @@ function read(rpath: string, data: any, settings: IOptions, deep: number, sep: s
         return file.substring(0, file.length - (extSize > 0 ? extSize : 0));
       };
       // Iterate through elements (files and folders)
-      for (const file of files) {
+      for (const entry of entries) {
+        const file: Buffer = entry.name;
         const path = rpath + (rpath.endsWith(sep) ? '' : sep);
         const obj:IBase = {
           name: file.toString(),
@@ -256,6 +271,8 @@ function read(rpath: string, data: any, settings: IOptions, deep: number, sep: s
           fullname: path + file.toString(),
           fullnameb: Buffer.concat([Buffer.from(path), file]),
         };
+        // Non-enumerable: invisible to JSON.stringify/deep-equal consumers
+        Object.defineProperty(obj, DIRENT, { value: entry, enumerable: false, configurable: true });
         if (checkItem(obj.fullname, settings)) {
           addOptionalKeys(obj, file.toString(), settings, deep);
           data.push(obj);
@@ -438,10 +455,20 @@ async function statDirItem(
     collection:(IFile|IFolder)[], i: number, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
     visited: Set<string>, state: ITraversalState,
 ):Promise<(IFile|IFolder)[]> {
-  const stats = await stat(collection[i].fullnameb);
-  collection[i].isDirectory = stats.isDirectory();
-  if (settings.stats) {
-    (collection[i] as IFile).stats = stats;
+  // Regular files and real directories carry their type in the Dirent
+  // returned by readdir: skip the per-item stat() syscall unless we need the
+  // Stats object or the entry type is not definitive (symlinks, junctions,
+  // sockets, ... must be resolved through stat to keep legacy behavior)
+  // (refs #57).
+  const entry = (collection[i] as any)[DIRENT] as _fs.Dirent|undefined;
+  if (settings.stats || entry === undefined || (!entry.isFile() && !entry.isDirectory())) {
+    const stats = await stat(collection[i].fullnameb);
+    collection[i].isDirectory = stats.isDirectory();
+    if (settings.stats) {
+      (collection[i] as IFile).stats = stats;
+    }
+  } else {
+    collection[i].isDirectory = entry.isDirectory();
   }
   if (settings.readContent && !collection[i].isDirectory) {
     (collection[i] as IFile).data = await readFile(collection[i].fullnameb, settings.encoding);
