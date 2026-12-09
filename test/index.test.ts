@@ -392,6 +392,34 @@ describe('error control', function() {
     assert.equal(result, true, 'no custom property detected!');
   });
 
+  it('should not hang on symlink loops (regression #37)', async () => {
+    const dir = './test/test/loopdir';
+    fs.mkdirSync(dir + '/inner', { recursive: true });
+    fs.writeFileSync(dir + '/inner/file.txt', 'x');
+    try {
+      // symlink pointing to an ancestor directory (target is relative to the
+      // link's own directory: inner/.. == the listed root)
+      fs.symlinkSync('..', dir + '/inner/back');
+    } catch (e) {
+      // symlink creation may be denied (e.g. Windows without privileges)
+      fs.rmSync(dir, { recursive: true, force: true });
+      return;
+    }
+    try {
+      // Without cycle detection this call never resolves (infinite recursion)
+      const result:any = await rra.list(dir, { recursive: true });
+      assert.ok(Array.isArray(result), 'list must resolve with an array');
+      // the loop must not duplicate the traversal: each real file appears once
+      const fileEntries = result.filter((item:any) => item.name === 'file.txt');
+      assert.equal(fileEntries.length, 1, 'file must appear exactly once (no loop duplication)');
+      // the looped symlink folder is empty after skipping descent and gets ignored
+      const loopEntries = result.filter((item:any) => item.name === 'back');
+      assert.equal(loopEntries.length, 0, 'looped folder must not be expanded');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('should surface nested read errors in LIST mode (regression #38)', async () => {
     // chmod-based access denial does not work on Windows
     if (process.platform === 'win32') {
