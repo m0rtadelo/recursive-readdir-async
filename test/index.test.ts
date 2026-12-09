@@ -413,6 +413,23 @@ describe('error control', function() {
     }
   });
 
+  it('should keep concurrent list() calls isolated (regression #42)', async () => {
+    // option state used to live in a module-level global (pathSimbol), shared
+    // between calls: run two concurrent traversals with different
+    // normalizePath options and ensure each completes correctly and
+    // independently (on POSIX both must yield the same item set)
+    const [normalized, raw] = await Promise.all([
+      rra.list('./test/test', { normalizePath: true }),
+      rra.list('./test/test', { normalizePath: false }),
+    ]);
+    assert.ok(Array.isArray(normalized) && Array.isArray(raw), 'both calls must resolve with arrays');
+    assert.equal((normalized as rra.IError[]).filter((i:any) => i.error).length, 0, 'no errors in normalized call');
+    assert.equal((raw as rra.IError[]).filter((i:any) => i.error).length, 0, 'no errors in raw call');
+    const items = (arr:rra.IFile[]|rra.IFolder[]) =>
+      (arr as any[]).map((i) => `${i.name}|${i.isFolder}`).sort().join(',');
+    assert.equal(items(normalized), items(raw), 'both calls must see the same item set');
+  });
+
   it('should report monotonic index/total to the progress callback (regression #39)', async () => {
     const seen:Array<[number, number]> = [];
     await rra.list('./test/test', {

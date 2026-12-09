@@ -113,13 +113,17 @@ export interface IFolder extends IBase {
 export type ProgressCallback = (item: IFile|IFolder, index: number, total: number) => boolean|void;
 
 /**
- * Per-traversal progress counters, threaded through the recursion so the
- * progress callback receives meaningful, monotonic index/total values (refs #39)
+ * Per-traversal state, threaded through the recursion instead of module-level
+ * globals so concurrent list() calls with different options cannot race:
+ * - processed/discovered: progress counters for the callback (refs #39)
+ * - sep: path separator used to join child paths (refs #42, replaces the
+ *   former module-level `pathSimbol` global)
  * @private
  */
-interface IProgressState {
+interface ITraversalState {
   processed: number;
   discovered: number;
+  sep: string;
 }
 
 /** @readonly constant for mode LIST to be used in Options */
@@ -145,8 +149,6 @@ export const FS = _fs;
 import * as _path from 'path';
 /** native node path object */
 export const PATH = _path;
-
-let pathSimbol = '/';
 
 /**
  * Returns a Promise with Stats info of the item (file/folder/...)
@@ -232,7 +234,7 @@ function addOptionalKeys(obj:IBase, file: string, settings: IOptions, deep: numb
  * @param reject Promise
  * @returns void
  */
-function read(rpath: string, data: any, settings: IOptions, deep: number, resolve: any, reject: any) {
+function read(rpath: string, data: any, settings: IOptions, deep: number, sep: string, resolve: any, reject: any) {
   FS.readdir(rpath, 'buffer', function(error: any, files: Buffer[]) {
   // If error reject them
     if (error) {
@@ -244,7 +246,7 @@ function read(rpath: string, data: any, settings: IOptions, deep: number, resolv
       };
       // Iterate through elements (files and folders)
       for (const file of files) {
-        const path = rpath + (rpath.endsWith(pathSimbol) ? '' : pathSimbol);
+        const path = rpath + (rpath.endsWith(sep) ? '' : sep);
         const obj:IBase = {
           name: file.toString(),
           nameb: file,
@@ -274,7 +276,7 @@ function read(rpath: string, data: any, settings: IOptions, deep: number, resolv
  * @returns {Promise<IBase[]>} the file object info
  * @private
  */
-async function myReaddir(path: string, settings: IOptions, deep: number): Promise<IBase[]> {
+async function myReaddir(path: string, settings: IOptions, deep: number, state: ITraversalState): Promise<IBase[]> {
   const data:IBase[] = [];
   return new Promise(function(resolve, reject) {
     try {
@@ -292,7 +294,7 @@ async function myReaddir(path: string, settings: IOptions, deep: number): Promis
         }
 
         // Reading contents of path
-        read(rpath, data, settings, deep, resolve, reject);
+        read(rpath, data, settings, deep, state.sep, resolve, reject);
       });
     } catch (err) {
       // If error reject them
@@ -358,17 +360,17 @@ function onlyInclude(settings: IOptions, content: (IFile|IFolder)[]) {
  * @param progress callback progress
  * @param deep deep index information
  * @param visited set of already-visited real paths (cycle detection, refs #37)
- * @param state per-traversal progress counters (refs #39)
+ * @param state per-traversal state: progress counters and path separator (refs #39, #42)
  * @returns {object[]} array with file information
  * @private
  */
 async function listDir(
     path: string, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
-    visited: Set<string>, state: IProgressState,
+    visited: Set<string>, state: ITraversalState,
 ): Promise<(IFile|IFolder)[]|IError> {
   let content: (IFile|IFolder)[];
   try {
-    content = await myReaddir(path, settings, deep);
+    content = await myReaddir(path, settings, deep, state);
   } catch (err) {
     return { 'error': err, 'path': path };
   }
@@ -391,13 +393,13 @@ async function listDir(
  * @param progress callback progress
  * @param deep folder depth
  * @param visited set of already-visited real paths (cycle detection, refs #37)
- * @param state per-traversal progress counters (refs #39)
+ * @param state per-traversal state: progress counters and path separator (refs #39, #42)
  * @returns {object[]} array with file information
  * @private
  */
 async function statDir(
     collection:(IFile|IFolder)[], settings: IOptions, progress: ProgressCallback|undefined, deep: number,
-    visited: Set<string>, state: IProgressState,
+    visited: Set<string>, state: ITraversalState,
 ): Promise<(IFile|IFolder)[]> {
   let isOk = true;
   for (let i = collection.length - 1; i > -1; i--) {
@@ -428,13 +430,13 @@ async function statDir(
  * @param progress callback progress
  * @param deep folder depth
  * @param visited set of already-visited real paths (cycle detection, refs #37)
- * @param state per-traversal progress counters (refs #39)
+ * @param state per-traversal state: progress counters and path separator (refs #39, #42)
  * @returns {object[]} array with file information
  * @private
  */
 async function statDirItem(
     collection:(IFile|IFolder)[], i: number, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
-    visited: Set<string>, state: IProgressState,
+    visited: Set<string>, state: ITraversalState,
 ):Promise<(IFile|IFolder)[]> {
   const stats = await stat(collection[i].fullnameb);
   collection[i].isDirectory = stats.isDirectory();
@@ -513,11 +515,15 @@ export async function list(
     readContent: (options as IOptions)?.readContent === undefined ? false : (options as IOptions).readContent,
     encoding: (options as IOptions)?.encoding || undefined,
   };
-  // Setting pathSimbol if normalizePath is disabled
-  if (settings.normalizePath === false) {
-    pathSimbol = PATH.sep;
-  } else {
-    pathSimbol = '/';
+  // Per-traversal state (refs #39, #42): the separator used to join child
+  // paths used to live in a module-level global (`pathSimbol`), which made
+  // concurrent list() calls with different `normalizePath` options race.
+  const state: ITraversalState = {
+    processed: 0,
+    discovered: 0,
+    sep: settings.normalizePath === false ? PATH.sep : '/',
+  };
+  if (settings.normalizePath !== false) {
     // User-provided root: backslashes are treated as windows-style separators
     // on every platform (legacy behavior, see the normalizePath option docs).
     // Paths discovered during traversal are NOT normalized on POSIX, where
@@ -534,7 +540,5 @@ export async function list(
   } catch (e) {
     // unresolvable root: listDir will report the error as usual
   }
-  // Per-traversal progress counters (refs #39)
-  const state: IProgressState = { processed: 0, discovered: 0 };
   return listDir(path, settings, progress, 0, visited, state);
 }
