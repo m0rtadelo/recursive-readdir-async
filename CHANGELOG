@@ -52,6 +52,9 @@
     added custom property support on items
     updated dependencies
 unreleased
+    fix: remove the module-level `pathSimbol` global; the path separator is
+    now part of the per-traversal state, so concurrent list() calls with
+    different `normalizePath` options no longer race (refs #42)
     fix: normalizePath no longer corrupts POSIX paths/filenames containing
     backslashes; user-provided input keeps the legacy normalization on all
     platforms (refs #41)
