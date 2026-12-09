@@ -52,6 +52,13 @@
     added custom property support on items
     updated dependencies
 unreleased
+    perf: traversal rework (~250ms -> ~38ms on the node_modules benchmark,
+    ~9k items, -85%): readdir Dirent avoids the per-item stat() syscall,
+    each path is resolved with realpath only once and reused for cycle
+    detection and descent, and sibling entries are processed with bounded
+    concurrency (16 workers) while preserving the exact output order of the
+    sequential implementation; progress callbacks now fire in completion
+    order and returning true removes exactly that item (refs #57)
     fix: remove the module-level `pathSimbol` global; the path separator is
     now part of the per-traversal state, so concurrent list() calls with
     different `normalizePath` options no longer race (refs #42)
