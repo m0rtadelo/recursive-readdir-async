@@ -52,6 +52,8 @@
     added custom property support on items
     updated dependencies
 unreleased
+    fixed CI: workflows updated to Node 20/22 and actions v4 (refs #43)
+    engines.node corrected to >=14 (optional chaining requires it) (refs #43)
     chore (refs #45): removed legacy scripts_old and dead JSDoc typedef blocks
     chore (refs #45): stricter types (mode, stats, ProgressCallback replaces Function/ICallback)
     chore (refs #45): type-safe handling of IError results in TREE mode
