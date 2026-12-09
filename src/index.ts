@@ -338,11 +338,13 @@ function onlyInclude(settings: IOptions, content: (IFile|IFolder)[]) {
  * @param settings the options to be used
  * @param progress callback progress
  * @param deep deep index information
+ * @param visited set of already-visited real paths (cycle detection, refs #37)
  * @returns {object[]} array with file information
  * @private
  */
 async function listDir(
     path: string, settings: IOptions, progress: ProgressCallback|undefined, deep = 0,
+    visited?: Set<string>,
 ): Promise<(IFile|IFolder)[]|IError> {
   let content: (IFile|IFolder)[];
   try {
@@ -353,7 +355,7 @@ async function listDir(
 
   if (settings.stats || settings.recursive || !settings.ignoreFolders ||
     settings.readContent || settings.mode === TREE) {
-    content = await statDir(content, settings, progress, deep);
+    content = await statDir(content, settings, progress, deep, visited);
   }
 
   onlyInclude(settings, content);
@@ -367,16 +369,18 @@ async function listDir(
  * @param settings the options to use
  * @param progress callback progress
  * @param deep folder depth
+ * @param visited set of already-visited real paths (cycle detection, refs #37)
  * @returns {object[]} array with file information
  * @private
  */
 async function statDir(
     collection:(IFile|IFolder)[], settings: IOptions, progress: ProgressCallback|undefined, deep: number,
+    visited?: Set<string>,
 ): Promise<(IFile|IFolder)[]> {
   let isOk = true;
   for (let i = collection.length - 1; i > -1; i--) {
     try {
-      collection = await statDirItem(collection, i, settings, progress, deep);
+      collection = await statDirItem(collection, i, settings, progress, deep, visited);
       if (progress !== undefined) {
         isOk = !progress(collection[i], collection.length - i, collection.length);
       }
@@ -398,11 +402,13 @@ async function statDir(
  * @param settings the options to use
  * @param progress callback progress
  * @param deep folder depth
+ * @param visited set of already-visited real paths (cycle detection, refs #37)
  * @returns {object[]} array with file information
  * @private
  */
 async function statDirItem(
     collection:(IFile|IFolder)[], i: number, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
+    visited?: Set<string>,
 ):Promise<(IFile|IFolder)[]> {
   const stats = await stat(collection[i].fullnameb);
   collection[i].isDirectory = stats.isDirectory();
@@ -414,8 +420,23 @@ async function statDirItem(
   }
   if (collection[i].isDirectory && settings.recursive) {
     const item: IFolder = collection[i];
+    // Cycle detection: never descend into a directory whose real path has
+    // already been visited (e.g. a symlink pointing to an ancestor). Without
+    // this, symlink loops recurse forever until the stack/memory is exhausted.
+    if (visited !== undefined) {
+      let real = item.fullname;
+      try {
+        real = await FS.promises.realpath(item.fullname);
+      } catch (e) {
+        // unresolvable path: keep fullname so we still attempt the descent
+      }
+      if (visited.has(real)) {
+        return collection;
+      }
+      visited.add(real);
+    }
     if (settings.mode === LIST) {
-      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1);
+      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited);
       if (Array.isArray(result)) {
         if (result.length) {
           collection = collection.concat(result);
@@ -427,7 +448,7 @@ async function statDirItem(
         item.error = result;
       }
     } else {
-      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1);
+      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited);
       // Only real arrays are treated as folder content (an IError result is kept as-is)
       item.content = Array.isArray(result) ? (result.length === 0 ? undefined : result) : result;
     }
@@ -474,5 +495,13 @@ export async function list(
   }
 
   // Reading contents
-  return listDir(path, settings, progress);
+  // Seed the cycle-detection set with the root's real path so symlinks pointing
+  // back to an ancestor are not followed (refs #37)
+  const visited = new Set<string>();
+  try {
+    visited.add(await FS.promises.realpath(path));
+  } catch (e) {
+    // unresolvable root: listDir will report the error as usual
+  }
+  return listDir(path, settings, progress, 0, visited);
 }

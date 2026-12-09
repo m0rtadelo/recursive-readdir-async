@@ -52,6 +52,8 @@
     added custom property support on items
     updated dependencies
 unreleased
+    fix: symlink/directory cycles no longer cause infinite recursion; each real
+    path is visited at most once per traversal (refs #37)
     fix: LIST mode no longer swallows nested read errors; the IError is attached
     to the folder item (kept in the result), mirroring TREE mode (refs #38)
     ci: pages publish migrated to peaceiris/actions-gh-pages with the built-in
