@@ -392,6 +392,25 @@ describe('error control', function() {
     assert.equal(result, true, 'no custom property detected!');
   });
 
+  it('should report monotonic index/total to the progress callback (regression #39)', async () => {
+    const seen:Array<[number, number]> = [];
+    await rra.list('./test/test', {
+      mode: rra.LIST, recursive: true, ignoreFolders: false,
+    }, (_item:any, index:number, total:number) => {
+      seen.push([index, total]);
+    });
+    assert.ok(seen.length > 0, 'progress callback must be invoked');
+    seen.forEach(([index, total], pos) => {
+      // index is a 1-based strictly monotonic counter over the whole traversal
+      assert.equal(index, pos + 1, 'index must increase by one on each call');
+      // total (discovered so far) is monotonic and always >= processed so far
+      assert.ok(total >= index, 'total must be >= index');
+      if (pos > 0) {
+        assert.ok(total >= seen[pos - 1][1], 'total must be monotonic');
+      }
+    });
+  });
+
   it('should not hang on symlink loops (regression #37)', async () => {
     const dir = './test/test/loopdir';
     fs.mkdirSync(dir + '/inner', { recursive: true });
