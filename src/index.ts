@@ -12,45 +12,17 @@
  * @see https://nodejs.org/api/fs.html#fs_classfs_stats
  */
 
-/**
- *  Options/Settings options available for this module
- *  @typedef Options
- *  @type {object}
- *  @property [mode] - The list will return an array of items. The tree will return the
- *  items structured like the file system. Default: LIST
- *  @property [recursive] - If true, files and folders of folders and subfolders will be listed.
- *  If false, only the files and folders of the select directory will be listed. Default: true
- *  @property [stats] - If true a stats object (with file information) will be added to every item.
- *  If false this info is not added. Default: false.
- *  @property [ignoreFolders] - If true and mode is LIST, the list will be returned with files only.
- *  If true and mode is TREE, the directory structures without files will be deleted.
- *  If false, all empty and non empty directories will be listed. Default: true
- *  @property [extensions] - If true, lowercase extensions will be added to every item in the extension object property
- *  (file.TXT => info.extension = ".txt"). Default: false
- *  @property [deep] - If true, folder depth information will be added to every item starting with 0 (initial path),
- *  and will be incremented by 1 in every subfolder. Default: false
- *  @property [realPath] - Computes the canonical pathname by resolving ., .. and symbolic links. Default: true
- *  @property [normalizePath] - Normalizes windows style paths by replacing double backslahes with single forward
- *  slahes (unix style). Default: true
- *  @property [include] - Positive filter the items: only items which DO (partially or completely) match one of the
- *  strings in the include array will be returned. Default: []
- *  @property [exclude] - Negative filter the items: only items which DO NOT (partially or completely) match any of
- *  the strings in the exclude array will be returned. Default: []
- *  @property [readContent] - Adds the content of the file into the item (base64 format). Default: false
- *  @property [encoding] - Sets the encoding format to use in the readFile FS native node function
- *  (ascii, base64, binary, hex, ucs2/ucs-2/utf16le/utf-16le, utf8/utf-8, latin1). Default: 'base64'
- */
-
+/** Options/Settings available for this module */
 export interface IOptions {
    /** The list will return an array of items. The tree will return the items structured like the file system.
     *  Default: LIST */
-  mode?: any,
+  mode?: number,
   /** If true, files and folders of folders and subfolders will be listed. If false, only the files and folders
    *  of the select directory will be listed. Default: true */
   recursive?: boolean,
   /** If true a stats object (with file information) will be added to every item. If false this info is not added.
    *  Default: false. */
-  stats?: any,
+  stats?: boolean,
   /** If true and mode is LIST, the list will be returned with files only. If true and mode is TREE, the directory
    *  structures without files will be deleted. If false, all empty and non empty directories will be listed.
    *  Default: true */
@@ -79,20 +51,7 @@ export interface IOptions {
   encoding?: BufferEncoding,
 }
 
-/**
- * Definition for the common dto object that contains information of the files and folders
- * @typedef IBase
- * @type {object}
- * @property name - The filename of the file
- * @property title - The title of the file (no extension)
- * @property path - The path of the item
- * @property fullname - The fullname of the file (path & name & extension)
- * @property extension - The extension of the file with dot in lowercase
- * @property deep - The depth of current content
- * @property isDirectory - True for directory, false for files
- * @property error - The error object. The structure is variable
- * @property custom - Custom key to add custom properties
- */
+/** Definition for the common dto object that contains information of the files and folders */
 export interface IBase {
   /** The filename of the file */
   name: string,
@@ -120,13 +79,7 @@ export interface IBase {
   custom?: any,
 }
 
-/**
- * Definition for the main Error object that contains information of the current exception
- * @typedef IError
- * @type {object}
- * @property error - The error object. The structure is variable
- * @property path - The path where the error is related to
- */
+/** Definition for the main Error object that contains information of the current exception */
 export interface IError {
   /** The raw error returned by service */
   error: any,
@@ -135,21 +88,7 @@ export interface IError {
   [index:number]: any,
 }
 
-/**
- * Definition for the Item object that contains information of files used in this module
-*  @typedef IFile
-*  @type {object}
-*  @property name - The filename of the file
-*  @property path - The path of the file
-*  @property title - The title of the file (no extension)
-*  @property fullname - The fullname of the file (path & name)
-*  @property [extension] - The extension of the file in lowercase
-*  @property [isDirectory] - Always false in files
-*  @property [data] - The content of the file in a base64 string by default
-*  @property [stats] - The stats (information) of the file
-*  @property [error] - If something goes wrong the error comes here
-*  @property [deep] - The depth of current content
-*/
+/** Definition for the Item object that contains information of files used in this module */
 export interface IFile extends IBase {
   /** The content of the file in a base64 string by default */
   data?: string,
@@ -157,41 +96,17 @@ export interface IFile extends IBase {
   stats?: _fs.Stats,
 }
 
-/**
- * Definition for the Item object that contains information of folders used but this module
-*  @typedef IFolder
-*  @type {object}
-*  @property name - The filename of the folder
-*  @property path - The path of the folder
-*  @property title - The title of the file (no extension)
-*  @property fullname - The fullname of the folder (path & name)
-*  @property [extension] - The extension of the folder in lowercase
-*  @property [isDirectory] - Always true in folders
-*  @property [content] - Array of File/Folder content
-*  @property [error] - If something goes wrong the error comes here
-*  @property [deep] - The depth of current content
-*/
+/** Definition for the Item object that contains information of folders used by this module */
 export interface IFolder extends IBase {
   /** The content of the Folder (if any) */
   content?:(IFile|IFolder)[]|IError,
 }
 
 /**
-*  @typedef CallbackFunction
-*  @type {function}
-*  @param item - The item object with all the required fields
-*  @param index - The current index in the array/collection of Files and/or Folders
-*  @param total - The total number of Files and/or Folders
-*  @returns {boolean} - true to delete the item from the list
-*/
-export interface ICallback {
-  /** The item object with all the required fields */
-  item: IFile|IFolder,
-  /** The current index in the array/collection of Files and/or Folders */
-  index: number,
-  /** The total number of Files and/or Folders */
-  total: number,
-}
+ * Progress/extension callback invoked for each item after its information is collected.
+ * Return `true` to remove the item from the resulting list.
+ */
+export type ProgressCallback = (item: IFile|IFolder, index: number, total: number) => boolean|void;
 
 /** @readonly constant for mode LIST to be used in Options */
 export const LIST = 1;
@@ -221,7 +136,7 @@ let pathSimbol = '/';
 
 /**
  * Returns a Promise with Stats info of the item (file/folder/...)
- * @param file the name of the object to get stats from
+ * @param buffer the name of the object to get stats from
  * @returns {Promise<fs.Stats>} stat object information
  * @async
  */
@@ -427,7 +342,7 @@ function onlyInclude(settings: IOptions, content: (IFile|IFolder)[]) {
  * @private
  */
 async function listDir(
-    path: string, settings: IOptions, progress:Function|undefined, deep = 0,
+    path: string, settings: IOptions, progress: ProgressCallback|undefined, deep = 0,
 ): Promise<(IFile|IFolder)[]|IError> {
   let content: (IFile|IFolder)[];
   try {
@@ -456,7 +371,7 @@ async function listDir(
  * @private
  */
 async function statDir(
-    collection:(IFile|IFolder)[], settings: IOptions, progress: Function|undefined, deep: number,
+    collection:(IFile|IFolder)[], settings: IOptions, progress: ProgressCallback|undefined, deep: number,
 ): Promise<(IFile|IFolder)[]> {
   let isOk = true;
   for (let i = collection.length - 1; i > -1; i--) {
@@ -487,7 +402,7 @@ async function statDir(
  * @private
  */
 async function statDirItem(
-    collection:(IFile|IFolder)[], i: number, settings: IOptions, progress: Function|undefined, deep: number,
+    collection:(IFile|IFolder)[], i: number, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
 ):Promise<(IFile|IFolder)[]> {
   const stats = await stat(collection[i].fullnameb);
   collection[i].isDirectory = stats.isDirectory();
@@ -500,15 +415,15 @@ async function statDirItem(
   if (collection[i].isDirectory && settings.recursive) {
     const item: IFolder = collection[i];
     if (settings.mode === LIST) {
-      const result: (IFile|IFolder)[]|IError|any = await listDir(item.fullname, settings, progress, deep + 1);
-      if (result.length) {
+      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1);
+      // NOTE: an IError result is silently ignored here (tracked in issue #38)
+      if (Array.isArray(result) && result.length) {
         collection = collection.concat(result);
       }
     } else {
-      item.content = await listDir(item.fullname, settings, progress, deep + 1);
-      if (item.content && (item.content as IFolder[]).length === 0) {
-        item.content = undefined;
-      }
+      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1);
+      // Only real arrays are treated as folder content (an IError result is kept as-is)
+      item.content = Array.isArray(result) ? (result.length === 0 ? undefined : result) : result;
     }
   }
 
@@ -524,7 +439,7 @@ async function statDirItem(
  * @async
  */
 export async function list(
-    path: string, options?: IOptions|Function, progress?:Function,
+    path: string, options?: IOptions|ProgressCallback, progress?: ProgressCallback,
 ): Promise<(IFile|IFolder)[]|IError|any> {
   // options skipped?
   if (typeof options === 'function') {
