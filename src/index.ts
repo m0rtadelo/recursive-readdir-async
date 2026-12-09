@@ -104,9 +104,23 @@ export interface IFolder extends IBase {
 
 /**
  * Progress/extension callback invoked for each item after its information is collected.
+ * `index` is the 1-based count of items processed so far in the traversal (strictly
+ * monotonic); `total` is the number of items discovered so far (monotonic; equals the
+ * final item count once the traversal completes — the total cannot be known upfront
+ * in a lazy recursive walk).
  * Return `true` to remove the item from the resulting list.
  */
 export type ProgressCallback = (item: IFile|IFolder, index: number, total: number) => boolean|void;
+
+/**
+ * Per-traversal progress counters, threaded through the recursion so the
+ * progress callback receives meaningful, monotonic index/total values (refs #39)
+ * @private
+ */
+interface IProgressState {
+  processed: number;
+  discovered: number;
+}
 
 /** @readonly constant for mode LIST to be used in Options */
 export const LIST = 1;
@@ -339,12 +353,13 @@ function onlyInclude(settings: IOptions, content: (IFile|IFolder)[]) {
  * @param progress callback progress
  * @param deep deep index information
  * @param visited set of already-visited real paths (cycle detection, refs #37)
+ * @param state per-traversal progress counters (refs #39)
  * @returns {object[]} array with file information
  * @private
  */
 async function listDir(
-    path: string, settings: IOptions, progress: ProgressCallback|undefined, deep = 0,
-    visited?: Set<string>,
+    path: string, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
+    visited: Set<string>, state: IProgressState,
 ): Promise<(IFile|IFolder)[]|IError> {
   let content: (IFile|IFolder)[];
   try {
@@ -352,10 +367,11 @@ async function listDir(
   } catch (err) {
     return { 'error': err, 'path': path };
   }
+  state.discovered += content.length;
 
   if (settings.stats || settings.recursive || !settings.ignoreFolders ||
     settings.readContent || settings.mode === TREE) {
-    content = await statDir(content, settings, progress, deep, visited);
+    content = await statDir(content, settings, progress, deep, visited, state);
   }
 
   onlyInclude(settings, content);
@@ -370,19 +386,23 @@ async function listDir(
  * @param progress callback progress
  * @param deep folder depth
  * @param visited set of already-visited real paths (cycle detection, refs #37)
+ * @param state per-traversal progress counters (refs #39)
  * @returns {object[]} array with file information
  * @private
  */
 async function statDir(
     collection:(IFile|IFolder)[], settings: IOptions, progress: ProgressCallback|undefined, deep: number,
-    visited?: Set<string>,
+    visited: Set<string>, state: IProgressState,
 ): Promise<(IFile|IFolder)[]> {
   let isOk = true;
   for (let i = collection.length - 1; i > -1; i--) {
     try {
-      collection = await statDirItem(collection, i, settings, progress, deep, visited);
+      collection = await statDirItem(collection, i, settings, progress, deep, visited, state);
       if (progress !== undefined) {
-        isOk = !progress(collection[i], collection.length - i, collection.length);
+        // Meaningful, monotonic values for the whole traversal (refs #39):
+        // processed count as index, discovered count as total
+        state.processed += 1;
+        isOk = !progress(collection[i], state.processed, state.discovered);
       }
     } catch (err) {
       collection[i].error = err;
@@ -403,12 +423,13 @@ async function statDir(
  * @param progress callback progress
  * @param deep folder depth
  * @param visited set of already-visited real paths (cycle detection, refs #37)
+ * @param state per-traversal progress counters (refs #39)
  * @returns {object[]} array with file information
  * @private
  */
 async function statDirItem(
     collection:(IFile|IFolder)[], i: number, settings: IOptions, progress: ProgressCallback|undefined, deep: number,
-    visited?: Set<string>,
+    visited: Set<string>, state: IProgressState,
 ):Promise<(IFile|IFolder)[]> {
   const stats = await stat(collection[i].fullnameb);
   collection[i].isDirectory = stats.isDirectory();
@@ -436,7 +457,7 @@ async function statDirItem(
       visited.add(real);
     }
     if (settings.mode === LIST) {
-      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited);
+      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited, state);
       if (Array.isArray(result)) {
         if (result.length) {
           collection = collection.concat(result);
@@ -448,7 +469,7 @@ async function statDirItem(
         item.error = result;
       }
     } else {
-      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited);
+      const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1, visited, state);
       // Only real arrays are treated as folder content (an IError result is kept as-is)
       item.content = Array.isArray(result) ? (result.length === 0 ? undefined : result) : result;
     }
@@ -503,5 +524,7 @@ export async function list(
   } catch (e) {
     // unresolvable root: listDir will report the error as usual
   }
-  return listDir(path, settings, progress, 0, visited);
+  // Per-traversal progress counters (refs #39)
+  const state: IProgressState = { processed: 0, discovered: 0 };
+  return listDir(path, settings, progress, 0, visited, state);
 }

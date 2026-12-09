@@ -52,6 +52,8 @@
     added custom property support on items
     updated dependencies
 unreleased
+    fix: progress callback now receives meaningful monotonic index (processed so
+    far) and total (discovered so far) instead of backwards-loop artifacts (refs #39)
     fix: symlink/directory cycles no longer cause infinite recursion; each real
     path is visited at most once per traversal (refs #37)
     fix: LIST mode no longer swallows nested read errors; the IError is attached
