@@ -52,6 +52,8 @@
     added custom property support on items
     updated dependencies
 unreleased
+    fix: LIST mode no longer swallows nested read errors; the IError is attached
+    to the folder item (kept in the result), mirroring TREE mode (refs #38)
     ci: pages publish migrated to peaceiris/actions-gh-pages with the built-in
     GITHUB_TOKEN; sonar workflow no longer needs the ACCESS_TOKEN secret (refs #49)
     fixed CI: workflows updated to Node 20/22 and actions v4 (refs #43)

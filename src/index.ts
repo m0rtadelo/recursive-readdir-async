@@ -416,9 +416,15 @@ async function statDirItem(
     const item: IFolder = collection[i];
     if (settings.mode === LIST) {
       const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1);
-      // NOTE: an IError result is silently ignored here (tracked in issue #38)
-      if (Array.isArray(result) && result.length) {
-        collection = collection.concat(result);
+      if (Array.isArray(result)) {
+        if (result.length) {
+          collection = collection.concat(result);
+        }
+      } else {
+        // Surface the nested read error on the folder item itself instead of
+        // swallowing it (statDir keeps items carrying an error, so the folder
+        // stays in the list). Fixes #38.
+        item.error = result;
       }
     } else {
       const result: (IFile|IFolder)[]|IError = await listDir(item.fullname, settings, progress, deep + 1);
