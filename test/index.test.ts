@@ -392,6 +392,27 @@ describe('error control', function() {
     assert.equal(result, true, 'no custom property detected!');
   });
 
+  it('should preserve backslashes in POSIX paths (regression #41)', async () => {
+    // backslash is not a valid filename character on Windows
+    if (process.platform === 'win32') {
+      return;
+    }
+    const dir = './test/backslash-dir';
+    fs.mkdirSync(dir + '/we\\ird', { recursive: true });
+    fs.writeFileSync(dir + '/we\\ird/inner.txt', 'x');
+    try {
+      const prom:any = await rra.list(dir, { recursive: true });
+      // before the fix the folder path got corrupted (we\ird -> we/ird),
+      // recursion failed with ENOENT and its content was lost
+      const inner = prom.find((item:any) => item.name === 'inner.txt');
+      assert.ok(inner, 'content of a folder with a backslash in its name must be listed');
+      const errored = prom.find((item:any) => item.error);
+      assert.equal(errored, undefined, 'no error must be reported for backslash paths');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('should report monotonic index/total to the progress callback (regression #39)', async () => {
     const seen:Array<[number, number]> = [];
     await rra.list('./test/test', {

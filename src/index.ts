@@ -282,10 +282,12 @@ async function myReaddir(path: string, settings: IOptions, deep: number): Promis
       FS.realpath(path, function(err: any, rpath: string) {
         if (err || settings.realPath === false) {
           rpath = path;
-        }
-
-        // Normalizes windows style paths by replacing double backslahes with single forward slahes (unix style).
-        if (settings.normalizePath) {
+        } else if (settings.normalizePath && process.platform === 'win32') {
+          // On Windows backslashes are always path separators (never filename
+          // characters), so normalizing a resolved path is always safe.
+          // On POSIX, backslashes inside resolved paths are legitimate
+          // filename characters and must be preserved (refs #41); user input
+          // is normalized once, upfront, in list().
           rpath = normalizePath(rpath);
         }
 
@@ -300,7 +302,10 @@ async function myReaddir(path: string, settings: IOptions, deep: number): Promis
 }
 
 /**
- * Normalizes windows style paths by replacing double backslahes with single forward slahes (unix style).
+ * Normalizes windows style paths by replacing backslashes with forward slashes (unix style).
+ * Only safe for user-provided input or Windows-resolved paths: on POSIX a backslash
+ * is a valid filename character, so paths discovered during traversal must never be
+ * normalized there (refs #41).
  * @param path windows/unix path
  * @return {string} normalized path (unix style)
  * @private
@@ -513,6 +518,11 @@ export async function list(
     pathSimbol = PATH.sep;
   } else {
     pathSimbol = '/';
+    // User-provided root: backslashes are treated as windows-style separators
+    // on every platform (legacy behavior, see the normalizePath option docs).
+    // Paths discovered during traversal are NOT normalized on POSIX, where
+    // backslashes are valid filename characters (refs #41).
+    path = path.toString().replace(/\\/g, '/');
   }
 
   // Reading contents
