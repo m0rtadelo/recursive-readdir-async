@@ -238,8 +238,9 @@ function addOptionalKeys(obj:IBase, file: string, settings: IOptions, deep: numb
  * @param data Model
  * @param settings the options configuration to use
  * @param deep The deep level
- * @param resolve Promise
- * @param reject Promise
+ * @param sep Path separator used to join child paths
+ * @param resolve Promise resolve
+ * @param reject Promise reject
  * @returns void
  */
 function read(rpath: string, data: any, settings: IOptions, deep: number, sep: string, resolve: any, reject: any) {
@@ -290,10 +291,14 @@ function read(rpath: string, data: any, settings: IOptions, deep: number, sep: s
  * @param path the item fullpath to be searched for
  * @param settings the options configuration to use
  * @param deep folder depth value
+ * @param state per-traversal state: progress counters and path separator (refs #39, #42)
+ * @param knownReal already-resolved real path of `path`, when available (refs #57)
  * @returns {Promise<IBase[]>} the file object info
  * @private
  */
-async function myReaddir(path: string, settings: IOptions, deep: number, state: ITraversalState, knownReal?: string): Promise<IBase[]> {
+async function myReaddir(
+    path: string, settings: IOptions, deep: number, state: ITraversalState, knownReal?: string,
+): Promise<IBase[]> {
   const data:IBase[] = [];
   return new Promise(function(resolve, reject) {
     try {
@@ -574,7 +579,9 @@ async function statDirItem(
       knownReal = real;
     }
     if (settings.mode === LIST) {
-      const result: (IFile|IFolder)[]|IError = await listDir(folder.fullname, settings, progress, deep + 1, visited, state, knownReal);
+      const result: (IFile|IFolder)[]|IError = await listDir(
+          folder.fullname, settings, progress, deep + 1, visited, state, knownReal,
+      );
       if (Array.isArray(result)) {
         return result.length ? result : undefined;
       }
@@ -584,7 +591,9 @@ async function statDirItem(
       folder.error = result;
       return undefined;
     }
-    const treeResult: (IFile|IFolder)[]|IError = await listDir(folder.fullname, settings, progress, deep + 1, visited, state, knownReal);
+    const treeResult: (IFile|IFolder)[]|IError = await listDir(
+        folder.fullname, settings, progress, deep + 1, visited, state, knownReal,
+    );
     // Only real arrays are treated as folder content (an IError result is kept as-is)
     folder.content = Array.isArray(treeResult) ? (treeResult.length === 0 ? undefined : treeResult) : treeResult;
   }
