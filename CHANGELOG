@@ -51,7 +51,7 @@
     fix issue #27: work with special characters (buffers used internally)
     added custom property support on items
     updated dependencies
-unreleased
+1.3.1
     perf: traversal rework (~250ms -> ~38ms on the node_modules benchmark,
     ~9k items, -85%): readdir Dirent avoids the per-item stat() syscall,
     each path is resolved with realpath only once and reused for cycle
